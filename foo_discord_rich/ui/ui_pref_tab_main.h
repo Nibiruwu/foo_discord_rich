@@ -35,12 +35,14 @@ public:
         COMMAND_HANDLER_EX( IDC_EDIT_TOP_TEXT, EN_CHANGE, OnDdxUiChange )
         COMMAND_HANDLER_EX( IDC_EDIT_MIDDLE_TEXT, EN_CHANGE, OnDdxUiChange )
         COMMAND_HANDLER_EX( IDC_EDIT_BOTTOM_TEXT, EN_CHANGE, OnDdxUiChange )
+        COMMAND_RANGE_CODE_HANDLER_EX( IDC_RADIO_STATUS_TOP, IDC_RADIO_STATUS_APP_NAME, BN_CLICKED, OnDdxUiChange )
         COMMAND_HANDLER_EX( IDC_CHECK_FETCH_ALBUM_ART, BN_CLICKED, OnDdxUiChange )
         COMMAND_RANGE_CODE_HANDLER_EX( IDC_RADIO_IMG_LIGHT, IDC_RADIO_IMG_DISABLED, BN_CLICKED, OnDdxUiChange )
         COMMAND_RANGE_CODE_HANDLER_EX( IDC_RADIO_PLAYBACK_IMG_LIGHT, IDC_RADIO_PLAYBACK_IMG_DISABLED, BN_CLICKED, OnDdxUiChange )
         COMMAND_RANGE_CODE_HANDLER_EX( IDC_RADIO_TIME_ELAPSED, IDC_RADIO_TIME_DISABLED, BN_CLICKED, OnDdxUiChange )
         COMMAND_HANDLER_EX( IDC_CHECK_DISABLE_WHEN_PAUSED, BN_CLICKED, OnDdxUiChange )
         COMMAND_HANDLER_EX( IDC_CHECK_SWAP_STATUS, BN_CLICKED, OnDdxUiChange )
+        COMMAND_HANDLER_EX( IDC_CHECK_TRUNCATE_SIDEBAR_TEXT, BN_CLICKED, OnDdxUiChange )
     END_MSG_MAP()
 
 public:
@@ -77,18 +79,20 @@ private:
                             topTextQuery,
                             middleTextQuery,
                             bottomTextQuery,
+                            statusDisplaySettings,
                             enableAlbumArtFetch,
                             largeImageSettings,
                             smallImageSettings,
                             timeSettings,
                             disableWhenPaused,
-                            swapSmallImages )
+                            swapSmallImages,
+                            truncateSidebarText )
     // clang-format on
 
 #undef SPTF_DEFINE_OPTIONS
 #undef SPTF_DEFINE_OPTION
 
-    std::array<std::unique_ptr<qwr::ui::IUiDdxOption>, 10> ddxOptions_;
+    std::array<std::unique_ptr<qwr::ui::IUiDdxOption>, 12> ddxOptions_;
 
     CHyperLink helpUrl_;
 

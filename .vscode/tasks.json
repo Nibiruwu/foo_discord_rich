@@ -1,0 +1,52 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Build & Pack Component (x64 Release)",
+            "type": "shell",
+            "command": "${workspaceFolder}\\scripts\\build.bat x64 Release",
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            },
+            "problemMatcher": "$msCompile",
+            "presentation": {
+                "reveal": "always",
+                "panel": "shared"
+            }
+        },
+        {
+            "label": "Build & Pack Component (Win32 Release)",
+            "type": "shell",
+            "command": "${workspaceFolder}\\scripts\\build.bat Win32 Release",
+            "group": "build",
+            "problemMatcher": "$msCompile",
+            "presentation": {
+                "reveal": "always",
+                "panel": "shared"
+            }
+        },
+        {
+            "label": "Build & Pack Component (x64 Debug)",
+            "type": "shell",
+            "command": "${workspaceFolder}\\scripts\\build.bat x64 Debug",
+            "group": "build",
+            "problemMatcher": "$msCompile",
+            "presentation": {
+                "reveal": "always",
+                "panel": "shared"
+            }
+        },
+        {
+            "label": "Build & Pack Component (Win32 Debug)",
+            "type": "shell",
+            "command": "${workspaceFolder}\\scripts\\build.bat Win32 Debug",
+            "group": "build",
+            "problemMatcher": "$msCompile",
+            "presentation": {
+                "reveal": "always",
+                "panel": "shared"
+            }
+        }
+    ]
+}

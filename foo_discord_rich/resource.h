@@ -39,6 +39,11 @@
 #define IDC_BUTTON_OPEN_CACHE_FOLDER    1099
 #define IDC_EDIT_UPLOAD_ART_PIN_QUERY   1100
 #define IDC_LINK_ART_UPLOADER_HELP      1101
+#define IDC_RADIO_STATUS_TOP            1102
+#define IDC_RADIO_STATUS_MIDDLE         1103
+#define IDC_RADIO_STATUS_BOTTOM         1104
+#define IDC_RADIO_STATUS_APP_NAME       1105
+#define IDC_CHECK_TRUNCATE_SIDEBAR_TEXT 1106
 
 // Next default values for new objects
 //
@@ -46,7 +51,7 @@
 #    ifndef APSTUDIO_READONLY_SYMBOLS
 #        define _APS_NEXT_RESOURCE_VALUE 123
 #        define _APS_NEXT_COMMAND_VALUE  40012
-#        define _APS_NEXT_CONTROL_VALUE  1102
+#        define _APS_NEXT_CONTROL_VALUE  1107
 #        define _APS_NEXT_SYMED_VALUE    101
 #    endif
 #endif

@@ -37,6 +37,81 @@ qwr::u8string EvaluateQueryForPlayingTrack( const metadb_handle_ptr& handle, con
     return result.c_str();
 }
 
+constexpr size_t kMaxSidebarVisualWidth = 27;
+
+size_t GetCharVisualWidth( wchar_t ch )
+{
+    if ( ch >= 0x1100 && (
+             ( ch <= 0x115F ) ||
+             ( ch == 0x2329 || ch == 0x232A ) ||
+             ( ch >= 0x2E80 && ch <= 0xA4CF && ch != 0x303F ) ||
+             ( ch >= 0xAC00 && ch <= 0xD7A3 ) ||
+             ( ch >= 0xF900 && ch <= 0xFAFF ) ||
+             ( ch >= 0xFE10 && ch <= 0xFE6F ) ||
+             ( ch >= 0xFF00 && ch <= 0xFF60 ) ||
+             ( ch >= 0xFFE0 && ch <= 0xFFE6 ) ) )
+    {
+        return 2;
+    }
+    return 1;
+}
+
+size_t GetVisualWidth( const std::wstring& str )
+{
+    size_t width = 0;
+    for ( wchar_t ch: str )
+    {
+        width += GetCharVisualWidth( ch );
+    }
+    return width;
+}
+
+std::wstring TruncateBeforeLastWord( const std::wstring& strW )
+{
+    if ( GetVisualWidth( strW ) <= kMaxSidebarVisualWidth )
+    {
+        return strW;
+    }
+
+    const size_t targetWidth = kMaxSidebarVisualWidth - 4; // reserve 4 cols for " ..."
+    size_t width = 0;
+    size_t maxIdx = 0;
+    size_t lastSpaceIdx = std::wstring::npos;
+
+    for ( size_t i = 0; i < strW.size(); ++i )
+    {
+        const size_t charWidth = GetCharVisualWidth( strW[i] );
+        if ( strW[i] == L' ' && width <= targetWidth )
+        {
+            lastSpaceIdx = i;
+        }
+        if ( width + charWidth > targetWidth )
+        {
+            break;
+        }
+        width += charWidth;
+        maxIdx = i + 1;
+        if ( maxIdx < strW.size() && strW[maxIdx] >= 0xDC00 && strW[maxIdx] <= 0xDFFF )
+        {
+            ++i;
+            ++maxIdx;
+        }
+    }
+
+    size_t cutIdx = maxIdx;
+    if ( lastSpaceIdx != std::wstring::npos && lastSpaceIdx >= ( maxIdx / 2 ) && lastSpaceIdx > 0 )
+    {
+        cutIdx = lastSpaceIdx;
+    }
+
+    while ( cutIdx > 0 && ( strW[cutIdx - 1] == L' ' || strW[cutIdx - 1] == L',' || strW[cutIdx - 1] == L'-' ) )
+    {
+        --cutIdx;
+    }
+
+    return strW.substr( 0, cutIdx ) + L" ...";
+}
+
 } // namespace
 
 namespace drp::internal
@@ -70,12 +145,14 @@ bool PresenceData::operator==( const PresenceData& other )
         return ( ( a == b ) || ( a && b && !strcmp( a, b ) ) );
     };
 
-    return areStringsSame( presence.state, other.presence.state )
+    return areStringsSame( presence.name, other.presence.name )
+           && areStringsSame( presence.state, other.presence.state )
            && areStringsSame( presence.details, other.presence.details )
            && areStringsSame( presence.largeImageKey, other.presence.largeImageKey )
            && areStringsSame( presence.largeImageText, other.presence.largeImageText )
            && areStringsSame( presence.smallImageKey, other.presence.smallImageKey )
            && areStringsSame( presence.smallImageText, other.presence.smallImageText )
+           && presence.statusDisplayType == other.presence.statusDisplayType
            && presence.startTimestamp == other.presence.startTimestamp
            && presence.endTimestamp == other.presence.endTimestamp
            && trackLength == other.trackLength;
@@ -89,6 +166,7 @@ bool PresenceData::operator!=( const PresenceData& other )
 void PresenceData::CopyData( const PresenceData& other )
 {
     metadb = other.metadb;
+    statusText = other.statusText;
     topText = other.topText;
     middleText = other.middleText;
     bottomText = other.bottomText;
@@ -105,6 +183,7 @@ void PresenceData::CopyData( const PresenceData& other )
 
 void PresenceData::UpdateTextFieldPointers()
 {
+    presence.name = statusText.empty() ? nullptr : statusText.c_str();
     presence.details = topText.c_str();
     presence.state = middleText.c_str();
     presence.largeImageText = bottomText.c_str();
@@ -166,9 +245,22 @@ void PresenceModifier::UpdateImage()
 
         if ( config::enableArtUpload )
         { // overrides art fetching
-            const auto albumId = EvaluateQueryForPlayingTrack( metadb, config::artUploadPinQuery );
+            auto artPinId = EvaluateQueryForPlayingTrack( metadb, config::artUploadPinQuery );
+            if ( artPinId.empty() || artPinId.find( '?' ) != qwr::u8string::npos )
+            {
+                const auto artist = EvaluateQueryForPlayingTrack( metadb, "$if3(%album artist%,%artist%,%performer%)" );
+                const auto album = EvaluateQueryForPlayingTrack( metadb, "$if2(%album%,%title%)" );
+                if ( !artist.empty() || !album.empty() )
+                {
+                    artPinId = artist + "|" + album;
+                }
+                else
+                {
+                    artPinId = EvaluateQueryForPlayingTrack( metadb, "%path%|%subsong%" );
+                }
+            }
             const ArtworkFetcher::UploadRequest request{
-                .artPinId = EvaluateQueryForPlayingTrack( metadb, config::artUploadPinQuery ),
+                .artPinId = artPinId,
                 .handle = metadb,
                 .uploadCommand = config::artUploadCmd };
 
@@ -248,11 +340,6 @@ void PresenceModifier::UpdateTrack( metadb_handle_ptr metadb )
 {
     auto& pd = presenceData_;
 
-    pd.topText.clear();
-    pd.middleText.clear();
-    pd.bottomText.clear();
-    pd.trackLength = 0;
-
     if ( metadb.is_valid() )
     { // Need to save, since refresh might be required when settings are changed
         pd.metadb = metadb;
@@ -282,11 +369,56 @@ void PresenceModifier::UpdateTrack( metadb_handle_ptr metadb )
     fixStringLength( pd.middleText );
     pd.bottomText = queryData( config::bottomTextQuery );
     fixStringLength( pd.bottomText );
+
+    switch ( config::statusDisplaySettings )
+    {
+    case config::StatusDisplaySetting::Top:
+    {
+        pd.presence.statusDisplayType = DiscordStatusDisplayType::DETAILS;
+        pd.statusText.clear();
+        if ( config::truncateSidebarText )
+        {
+            pd.topText = qwr::unicode::ToU8( TruncateBeforeLastWord( qwr::unicode::ToWide( pd.topText ) ) );
+        }
+        break;
+    }
+    case config::StatusDisplaySetting::Middle:
+    {
+        pd.presence.statusDisplayType = DiscordStatusDisplayType::STATE;
+        pd.statusText.clear();
+        if ( config::truncateSidebarText )
+        {
+            pd.middleText = qwr::unicode::ToU8( TruncateBeforeLastWord( qwr::unicode::ToWide( pd.middleText ) ) );
+        }
+        break;
+    }
+    case config::StatusDisplaySetting::Bottom:
+    {
+        pd.presence.statusDisplayType = DiscordStatusDisplayType::NAME;
+        pd.statusText = config::truncateSidebarText
+                            ? qwr::unicode::ToU8( TruncateBeforeLastWord( qwr::unicode::ToWide( pd.bottomText ) ) )
+                            : pd.bottomText;
+        break;
+    }
+    case config::StatusDisplaySetting::AppName:
+    {
+        pd.presence.statusDisplayType = DiscordStatusDisplayType::NAME;
+        pd.statusText.clear();
+        break;
+    }
+    }
+
     pd.UpdateTextFieldPointers();
 
-    const qwr::u8string lengthStr = queryData( "[%length_seconds_fp%]" );
-    const qwr::u8string durationStr = queryData( "[%playback_time_seconds%]" );
-    UpdateDuration( durationStr.empty() ? 0 : stold( durationStr ), lengthStr.empty() ? 0 : stold( lengthStr ) );
+    auto pc = playback_control::get();
+    double length = pc->is_playing() ? pc->playback_get_length_ex() : ( pd.metadb.is_valid() ? pd.metadb->get_length() : 0.0 );
+    if ( length <= 0.0 )
+    {
+        const qwr::u8string lengthStr = queryData( "[%length_seconds_fp%]" );
+        length = lengthStr.empty() ? 0.0 : stold( lengthStr );
+    }
+    const double duration = pc->is_playing() ? pc->playback_get_position() : 0.0;
+    UpdateDuration( duration, length );
 
     UpdateImage();
 }
@@ -295,20 +427,22 @@ void PresenceModifier::UpdateDuration( double currentTime )
 {
     auto& pd = presenceData_;
     auto pc = playback_control::get();
-    const config::TimeSetting timeSetting = ( ( pd.trackLength && pc->is_playing() && !pc->is_paused() ) ? config::timeSettings : config::TimeSetting::Disabled );
+    const config::TimeSetting timeSetting = ( pc->is_playing() ? config::timeSettings.GetValue() : config::TimeSetting::Disabled );
     switch ( timeSetting )
     {
     case config::TimeSetting::Elapsed:
     {
         pd.presence.startTimestamp = std::time( nullptr ) - std::llround( currentTime );
-        pd.presence.endTimestamp = 0;
+        pd.presence.endTimestamp = ( pd.trackLength > 0 ) ? ( pd.presence.startTimestamp + std::llround( pd.trackLength ) ) : 0;
 
         break;
     }
     case config::TimeSetting::Remaining:
     {
         pd.presence.startTimestamp = 0;
-        pd.presence.endTimestamp = std::time( nullptr ) + std::max<uint64_t>( 0, std::llround( pd.trackLength - currentTime ) );
+        pd.presence.endTimestamp = ( pd.trackLength > 0 )
+                                        ? ( std::time( nullptr ) + std::max<int64_t>( 0, std::llround( pd.trackLength - currentTime ) ) )
+                                        : 0;
 
         break;
     }

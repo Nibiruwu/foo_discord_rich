@@ -95,12 +95,6 @@ std::optional<qwr::u8string> ArtworkFetcher::GetArtUrl( const FetchRequest& requ
         return std::nullopt;
     }
 
-    if ( const auto artUrlOpt = qwr::FindOrDefault( artPinIdToArtUrl_, *artPinIdOpt, std::nullopt );
-         artUrlOpt )
-    {
-        return artUrlOpt;
-    }
-
     if ( !IsRequestExecutable( request ) )
     {
         return std::nullopt;
@@ -109,9 +103,15 @@ std::optional<qwr::u8string> ArtworkFetcher::GetArtUrl( const FetchRequest& requ
     {
         std::unique_lock lock( mutex_ );
 
+        if ( const auto artUrlOpt = qwr::FindOrDefault( artPinIdToArtUrl_, *artPinIdOpt, std::nullopt );
+             artUrlOpt )
+        {
+            return artUrlOpt;
+        }
+
         currentRequestOpt_ = request;
-        cv_.notify_all();
     }
+    cv_.notify_all();
 
     return std::nullopt;
 }
@@ -129,7 +129,14 @@ void ArtworkFetcher::LoadCache( bool throwOnError )
         }
 
         const auto content = qwr::file::ReadFile( cachePath, CP_UTF8 );
-        json::parse( content ).get_to( artPinIdToArtUrl_ );
+        std::unordered_map<qwr::u8string, std::optional<qwr::u8string>> loadedCache;
+        json::parse( content ).get_to( loadedCache );
+        std::erase_if( loadedCache, []( const auto& item ) {
+            return !item.second.has_value() || item.second->empty();
+        } );
+
+        std::unique_lock lock( mutex_ );
+        artPinIdToArtUrl_ = std::move( loadedCache );
     }
     catch ( const qwr::QwrException& e )
     {
@@ -166,7 +173,11 @@ void ArtworkFetcher::SaveCache()
         const auto cachePath = GetCacheFilePath();
         fs::create_directories( cachePath.parent_path() );
 
-        const auto content = json( artPinIdToArtUrl_ ).dump( 2 );
+        std::string content;
+        {
+            std::unique_lock lock( mutex_ );
+            content = json( artPinIdToArtUrl_ ).dump( 2 );
+        }
         qwr::file::WriteFile( cachePath, content, false );
     }
     catch ( const qwr::QwrException& e )
@@ -211,67 +222,97 @@ void ArtworkFetcher::ThreadMain()
 
     while ( !token.stop_requested() )
     {
-        std::optional<qwr::u8string> mbidOpt;
+        try
         {
-            std::unique_lock lock( mutex_ );
-            cv_.wait_for( lock, kRequestProcessingDelay, [&] {
-                return token.stop_requested() || lastRequest != currentRequestOpt_;
-            } );
-
-            if ( currentRequestOpt_ )
             {
-                if ( const auto artPinIdOpt = GenerateArtPinId( *currentRequestOpt_ );
-                     artPinIdOpt && artPinIdToArtUrl_.contains( *artPinIdOpt ) )
+                std::unique_lock lock( mutex_ );
+                cv_.wait_for( lock, kRequestProcessingDelay, [&] {
+                    return token.stop_requested() || lastRequest != currentRequestOpt_;
+                } );
+
+                if ( currentRequestOpt_ )
                 {
-                    currentRequestOpt_.reset();
-                    lastRequest.reset();
+                    if ( const auto artPinIdOpt = GenerateArtPinId( *currentRequestOpt_ );
+                         artPinIdOpt && artPinIdToArtUrl_.contains( *artPinIdOpt ) )
+                    {
+                        currentRequestOpt_.reset();
+                        lastRequest.reset();
+                        continue;
+                    }
+                }
+
+                if ( lastRequest != currentRequestOpt_ )
+                { // user requested new art, wait again
+                    lastRequest = currentRequestOpt_;
+                    continue;
+                }
+
+                if ( !lastRequest )
+                {
                     continue;
                 }
             }
 
-            if ( lastRequest != currentRequestOpt_ )
-            { // user requested new art, wait again
-                lastRequest = currentRequestOpt_;
-                continue;
+            auto artUrlOpt = std::visit( [&]( const auto& arg ) { return ProcessFetchRequest( arg ); }, *lastRequest );
+            if ( !artUrlOpt && ( qwr::GlobalAbortCallback::GetInstance().is_aborting() || token.stop_requested() ) )
+            { // do not save nullopt if interrupted, because it might actually had the image
+                return;
             }
 
-            if ( !lastRequest )
-            {
-                continue;
+            if ( artUrlOpt && qwr::unicode::ToWide( *artUrlOpt ).length() > 254 )
+            { // Discord API max image key size
+                LogError( fmt::format( "Failed to process art url `{}`:\nlength is bigger than 254", *artUrlOpt ) );
+                artUrlOpt.reset();
             }
-        }
 
-        auto artUrlOpt = std::visit( [&]( const auto& arg ) { return ProcessFetchRequest( arg ); }, *lastRequest );
-        if ( !artUrlOpt && ( qwr::GlobalAbortCallback::GetInstance().is_aborting() || token.stop_requested() ) )
-        { // do not save nullopt if interrupted, because it might actually had the image
-            return;
-        }
-
-        if ( artUrlOpt && qwr::unicode::ToWide( *artUrlOpt ).length() > 254 )
-        { // Discord API max image key size
-            LogError( fmt::format( "Failed to process art url `{}`:\nlength is bigger than 254", *artUrlOpt ) );
-            artUrlOpt.reset();
-        }
-
-        const auto artPinIdOpt = GenerateArtPinId( *lastRequest );
-        assert( artPinIdOpt );
-        {
-            std::unique_lock lock( mutex_ );
-
-            artPinIdToArtUrl_.try_emplace( *artPinIdOpt, artUrlOpt );
-
-            if ( lastRequest == currentRequestOpt_ )
+            const auto artPinIdOpt = GenerateArtPinId( *lastRequest );
+            assert( artPinIdOpt );
+            bool shouldSaveCache = false;
             {
-                currentRequestOpt_.reset();
+                std::unique_lock lock( mutex_ );
 
-                if ( artUrlOpt )
+                const bool isUploadRequest = std::holds_alternative<UploadRequest>( *lastRequest );
+                if ( artUrlOpt || !isUploadRequest )
                 {
-                    fb2k::inMainThread( [] {
-                        auto pm = DiscordAdapter::GetInstance().GetPresenceModifier();
-                        pm.UpdateImage();
-                    } );
+                    artPinIdToArtUrl_.insert_or_assign( *artPinIdOpt, artUrlOpt );
+                    if ( artUrlOpt )
+                    {
+                        shouldSaveCache = true;
+                    }
                 }
+
+                if ( lastRequest == currentRequestOpt_ )
+                {
+                    currentRequestOpt_.reset();
+
+                    if ( artUrlOpt )
+                    {
+                        fb2k::inMainThread( [] {
+                            auto pm = DiscordAdapter::GetInstance().GetPresenceModifier();
+                            pm.UpdateImage();
+                            auto pc = playback_control::get();
+                            if ( pc->is_playing() )
+                            {
+                                pm.UpdateDuration( pc->playback_get_position() );
+                            }
+                        } );
+                    }
+                }
+                lastRequest.reset();
             }
+            if ( shouldSaveCache )
+            {
+                SaveCache();
+            }
+        }
+        catch ( const std::exception& e )
+        {
+            LogError( fmt::format( "ArtFetcher thread error: {}", e.what() ) );
+            lastRequest.reset();
+        }
+        catch ( ... )
+        {
+            LogError( "ArtFetcher thread error: unknown exception" );
             lastRequest.reset();
         }
     }
@@ -292,6 +333,11 @@ std::optional<qwr::u8string> ArtworkFetcher::ProcessFetchRequest( const MusicBra
     {
         return std::nullopt;
     }
+    catch ( const std::exception& e )
+    {
+        LogError( e.what() );
+        return std::nullopt;
+    }
 }
 
 std::optional<qwr::u8string> ArtworkFetcher::ProcessFetchRequest( const UploadRequest& request )
@@ -307,6 +353,11 @@ std::optional<qwr::u8string> ArtworkFetcher::ProcessFetchRequest( const UploadRe
     }
     catch ( const exception_aborted& /*e*/ )
     {
+        return std::nullopt;
+    }
+    catch ( const std::exception& e )
+    {
+        LogError( e.what() );
         return std::nullopt;
     }
 }

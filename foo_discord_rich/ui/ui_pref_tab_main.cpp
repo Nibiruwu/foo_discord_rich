@@ -18,23 +18,27 @@ PreferenceTabMain::PreferenceTabMain( PreferenceTabManager* pParent )
     , topTextQuery_( config::topTextQuery )
     , middleTextQuery_( config::middleTextQuery )
     , bottomTextQuery_( config::bottomTextQuery )
+    , statusDisplaySettings_( config::statusDisplaySettings, { { StatusDisplaySetting::Top, IDC_RADIO_STATUS_TOP }, { StatusDisplaySetting::Middle, IDC_RADIO_STATUS_MIDDLE }, { StatusDisplaySetting::Bottom, IDC_RADIO_STATUS_BOTTOM }, { StatusDisplaySetting::AppName, IDC_RADIO_STATUS_APP_NAME } } )
     , enableAlbumArtFetch_( config::enableAlbumArtFetch )
     , largeImageSettings_( config::largeImageSettings, { { ImageSetting::Light, IDC_RADIO_IMG_LIGHT }, { ImageSetting::Dark, IDC_RADIO_IMG_DARK }, { ImageSetting::Disabled, IDC_RADIO_IMG_DISABLED } } )
     , smallImageSettings_( config::smallImageSettings, { { ImageSetting::Light, IDC_RADIO_PLAYBACK_IMG_LIGHT }, { ImageSetting::Dark, IDC_RADIO_PLAYBACK_IMG_DARK }, { ImageSetting::Disabled, IDC_RADIO_PLAYBACK_IMG_DISABLED } } )
     , timeSettings_( config::timeSettings, { { TimeSetting::Elapsed, IDC_RADIO_TIME_ELAPSED }, { TimeSetting::Remaining, IDC_RADIO_TIME_REMAINING }, { TimeSetting::Disabled, IDC_RADIO_TIME_DISABLED } } )
     , disableWhenPaused_( config::disableWhenPaused )
     , swapSmallImages_( config::swapSmallImages )
+    , truncateSidebarText_( config::truncateSidebarText )
     , ddxOptions_( {
           qwr::ui::CreateUiDdxOption<qwr::ui::UiDdx_CheckBox>( isEnabled_, IDC_CHECK_IS_ENABLED ),
           qwr::ui::CreateUiDdxOption<qwr::ui::UiDdx_TextEdit>( topTextQuery_, IDC_EDIT_TOP_TEXT ),
           qwr::ui::CreateUiDdxOption<qwr::ui::UiDdx_TextEdit>( middleTextQuery_, IDC_EDIT_MIDDLE_TEXT ),
           qwr::ui::CreateUiDdxOption<qwr::ui::UiDdx_TextEdit>( bottomTextQuery_, IDC_EDIT_BOTTOM_TEXT ),
+          qwr::ui::CreateUiDdxOption<qwr::ui::UiDdx_RadioRange>( statusDisplaySettings_, std::initializer_list<int>{ IDC_RADIO_STATUS_TOP, IDC_RADIO_STATUS_MIDDLE, IDC_RADIO_STATUS_BOTTOM, IDC_RADIO_STATUS_APP_NAME } ),
           qwr::ui::CreateUiDdxOption<qwr::ui::UiDdx_CheckBox>( enableAlbumArtFetch_, IDC_CHECK_FETCH_ALBUM_ART ),
           qwr::ui::CreateUiDdxOption<qwr::ui::UiDdx_RadioRange>( largeImageSettings_, std::initializer_list<int>{ IDC_RADIO_IMG_LIGHT, IDC_RADIO_IMG_DARK, IDC_RADIO_IMG_DISABLED } ),
           qwr::ui::CreateUiDdxOption<qwr::ui::UiDdx_RadioRange>( smallImageSettings_, std::initializer_list<int>{ IDC_RADIO_PLAYBACK_IMG_LIGHT, IDC_RADIO_PLAYBACK_IMG_DARK, IDC_RADIO_PLAYBACK_IMG_DISABLED } ),
           qwr::ui::CreateUiDdxOption<qwr::ui::UiDdx_RadioRange>( timeSettings_, std::initializer_list<int>{ IDC_RADIO_TIME_ELAPSED, IDC_RADIO_TIME_REMAINING, IDC_RADIO_TIME_DISABLED } ),
           qwr::ui::CreateUiDdxOption<qwr::ui::UiDdx_CheckBox>( disableWhenPaused_, IDC_CHECK_DISABLE_WHEN_PAUSED ),
           qwr::ui::CreateUiDdxOption<qwr::ui::UiDdx_CheckBox>( swapSmallImages_, IDC_CHECK_SWAP_STATUS ),
+          qwr::ui::CreateUiDdxOption<qwr::ui::UiDdx_CheckBox>( truncateSidebarText_, IDC_CHECK_TRUNCATE_SIDEBAR_TEXT ),
       } )
 {
     isAlbumArtFetchOverriden_ = config::enableArtUpload;
@@ -110,12 +114,6 @@ BOOL PreferenceTabMain::OnInitDialog( HWND hwndFocus, LPARAM lParam )
         ddxOpt->Ddx().SetHwnd( m_hWnd );
     }
     DoFullDdxToUi();
-
-    // Disable duration options, since they are currently not implemented by Discord API
-    for ( auto id: { IDC_RADIO_TIME_ELAPSED, IDC_RADIO_TIME_REMAINING, IDC_RADIO_TIME_DISABLED } )
-    {
-        CButton( GetDlgItem( id ) ).EnableWindow( false );
-    }
 
     CButton( GetDlgItem( IDC_CHECK_FETCH_ALBUM_ART ) ).EnableWindow( !isAlbumArtFetchOverriden_ );
 

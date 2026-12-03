@@ -76,26 +76,20 @@ void PlaybackCallback::on_playback_stop( play_control::t_stop_reason reason )
 
 void PlaybackCallback::on_playback_seek( double time )
 {
-    if ( playback_control::get()->is_playing() )
+    auto pm = DiscordAdapter::GetInstance().GetPresenceModifier();
+    pm.UpdateDuration( time );
+    if ( playback_control::get()->is_playing() && !playback_control::get()->is_paused() )
     { // track seeking might take some time, thus on_playback_time is needed
         needPresenceRefresh_ = true;
-    }
-    else
-    {
-        auto pm = DiscordAdapter::GetInstance().GetPresenceModifier();
-        pm.UpdateDuration( time );
     }
 }
 
 void PlaybackCallback::on_playback_pause( bool state )
 {
-    if ( state )
-    {
-        auto pm = DiscordAdapter::GetInstance().GetPresenceModifier();
-        pm.UpdateTrack();
-        pm.UpdateSmallImage();
-    }
-    else
+    auto pm = DiscordAdapter::GetInstance().GetPresenceModifier();
+    pm.UpdateTrack();
+    pm.UpdateSmallImage();
+    if ( !state )
     { // resuming playback may take some time, thus on_playback_time is needed
         needPresenceRefresh_ = true;
     }
@@ -115,18 +109,7 @@ void PlaybackCallback::on_playback_dynamic_info( const file_info& info )
 
     auto pm = DiscordAdapter::GetInstance().GetPresenceModifier();
     pm.UpdateTrack();
-    if ( !pm.HasChanged() )
-    {
-        return;
-    }
-
     pm.Rollback();
-
-    hasScheduledDynamicUpdate_ = true;
-    fb2k::callLater( static_cast<double>( kDynamicInfoRefreshDelay.count() ), [this] {
-        on_playback_changed();
-        hasScheduledDynamicUpdate_ = false;
-    } );
 }
 
 void PlaybackCallback::on_playback_dynamic_info_track( const file_info& info )

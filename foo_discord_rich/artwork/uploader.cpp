@@ -14,7 +14,7 @@
 namespace
 {
 
-std::chrono::seconds kMaxWaitTime{ 10 };
+std::chrono::seconds kMaxWaitTime{ 30 };
 
 }
 
@@ -56,30 +56,50 @@ std::optional<ArtData> GetArtData( const metadb_handle_ptr& handle, abort_callba
 
         const auto pArt = pArtExtractor->query( artTypeGuid, aborter );
         const auto pathOpt = [&]() -> std::optional<qwr::u8string> {
-            const auto pPathList = pArtExtractor->query_paths( artTypeGuid, aborter );
-            if ( !pPathList->get_count() )
+            try
+            {
+                const auto pPathList = pArtExtractor->query_paths( artTypeGuid, aborter );
+                if ( !pPathList.is_valid() || !pPathList->get_count() )
+                {
+                    return std::nullopt;
+                }
+
+                qwr::u8string path = pPathList->get_path( 0 );
+                if ( path == handle->get_location().get_path() )
+                { // embedded art
+                    return std::nullopt;
+                }
+
+                if ( constexpr qwr::u8string_view pathPrefix = "file://";
+                     path.starts_with( pathPrefix ) )
+                {
+                    path = path.substr( pathPrefix.size() );
+                }
+
+                if ( !std::filesystem::exists( std::filesystem::u8path( path ) ) )
+                {
+                    return std::nullopt;
+                }
+
+                return path;
+            }
+            catch ( const pfc::exception& /*e*/ )
             {
                 return std::nullopt;
             }
-
-            qwr::u8string path = pPathList->get_path( 0 );
-            if ( path == handle->get_location().get_path() )
-            { // embedded art
-                return std::nullopt;
-            }
-
-            if ( constexpr qwr::u8string_view pathPrefix = "file://";
-                 path.starts_with( pathPrefix ) )
-            {
-                path = path.substr( pathPrefix.size() );
-            }
-
-            return path;
         }();
 
         return ArtData{ pArt, pathOpt };
     }
     catch ( const exception_album_art_not_found& /*e*/ )
+    {
+        return std::nullopt;
+    }
+    catch ( const exception_aborted& /*e*/ )
+    {
+        throw;
+    }
+    catch ( const pfc::exception& /*e*/ )
     {
         return std::nullopt;
     }
@@ -133,7 +153,12 @@ qwr::u8string SaveArtToFile( const album_art_data_ptr& pArtData, abort_callback&
         return qwr::u8string{ mime.data(), mime.size() };
     }();
 
-    const auto imagePath = GetTempImageFilePathTemplate() + fileExtOpt.value_or( "jpg" );
+    qwr::u8string ext = fileExtOpt.value_or( "jpg" );
+    if ( ext == "jpeg" )
+    {
+        ext = "jpg";
+    }
+    const auto imagePath = GetTempImageFilePathTemplate() + ext;
     try
     {
         service_ptr_t<file> file_ptr;

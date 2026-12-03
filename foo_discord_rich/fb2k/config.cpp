@@ -10,11 +10,12 @@ namespace drp::config
 qwr::fb2k::ConfigBool isEnabled( guid::conf_is_enabled, true );
 qwr::fb2k::ConfigUint8Enum<ImageSetting> largeImageSettings( guid::conf_large_image_settings, ImageSetting::Light );
 qwr::fb2k::ConfigUint8Enum<ImageSetting> smallImageSettings( guid::conf_small_image_settings, ImageSetting::Light );
-qwr::fb2k::ConfigUint8Enum<TimeSetting> timeSettings( guid::conf_time_settings, TimeSetting::Disabled );
+qwr::fb2k::ConfigUint8Enum<TimeSetting> timeSettings( guid::conf_time_settings, TimeSetting::Elapsed );
+qwr::fb2k::ConfigUint8Enum<StatusDisplaySetting> statusDisplaySettings( guid::conf_status_display_settings, StatusDisplaySetting::Middle );
 qwr::fb2k::ConfigBool enableAlbumArtFetch( guid::conf_enable_album_art_fetch, true );
 qwr::fb2k::ConfigBool enableArtUpload( guid::conf_enable_art_upload, false );
 qwr::fb2k::ConfigString artUploadCmd( guid::conf_art_upload_cmd, "" );
-qwr::fb2k::ConfigString artUploadPinQuery( guid::conf_art_upload_pin_query, "%artist%|%album%" );
+qwr::fb2k::ConfigString artUploadPinQuery( guid::conf_art_upload_pin_query, "$if3(%album artist%,%artist%,%performer%)|$if2(%album%,%title%)" );
 
 qwr::fb2k::ConfigString topTextQuery( guid::conf_top_text_query, "[%title%]" );
 qwr::fb2k::ConfigString middleTextQuery( guid::conf_middle_text_query, "[by %album artist%]" );
@@ -31,5 +32,6 @@ qwr::fb2k::ConfigString pausedImageId_Dark( guid::conf_paused_image_id_dark, "pa
 
 qwr::fb2k::ConfigBool disableWhenPaused( guid::conf_disable_when_paused, false );
 qwr::fb2k::ConfigBool swapSmallImages( guid::conf_swap_small_images, false );
+qwr::fb2k::ConfigBool truncateSidebarText( guid::conf_truncate_sidebar_text, true );
 
 } // namespace drp::config

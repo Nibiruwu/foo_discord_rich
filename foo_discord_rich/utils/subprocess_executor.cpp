@@ -136,6 +136,30 @@ void SubprocessExecutor::CreatePipes()
 void SubprocessExecutor::CreateProcess( const qwr::u8string& command )
 {
     auto commandW = qwr::unicode::ToWide( command );
+    std::wstring applicationNameW;
+
+    const auto firstNonSpace = commandW.find_first_not_of( L" \t" );
+    if ( firstNonSpace != std::wstring::npos )
+    {
+        if ( commandW[firstNonSpace] == L'"' )
+        {
+            const auto closingQuote = commandW.find( L'"', firstNonSpace + 1 );
+            if ( closingQuote != std::wstring::npos )
+            {
+                applicationNameW = commandW.substr( firstNonSpace + 1, closingQuote - firstNonSpace - 1 );
+            }
+        }
+        else
+        {
+            const auto firstSpace = commandW.find_first_of( L" \t", firstNonSpace );
+            applicationNameW = commandW.substr( firstNonSpace, firstSpace == std::wstring::npos ? std::wstring::npos : firstSpace - firstNonSpace );
+        }
+    }
+
+    const wchar_t* lpApplicationName = ( !applicationNameW.empty() && std::filesystem::exists( applicationNameW ) )
+                                           ? applicationNameW.c_str()
+                                           : nullptr;
+
     PROCESS_INFORMATION pi{};
     STARTUPINFO si{};
     si.cb = sizeof( si );
@@ -143,7 +167,7 @@ void SubprocessExecutor::CreateProcess( const qwr::u8string& command )
     si.hStdOutput = handles_.hStdoutWrite.get();
     si.hStdError = handles_.hStderrWrite.get();
     si.dwFlags |= STARTF_USESTDHANDLES;
-    auto bRet = ::CreateProcess( nullptr,
+    auto bRet = ::CreateProcess( lpApplicationName,
                                  commandW.data(),
                                  nullptr,
                                  nullptr,
@@ -190,7 +214,24 @@ std::optional<qwr::u8string> SubprocessExecutor::ReadDataFromPipe( HANDLE hPipe 
     qwr::error::CheckWinApi( bRet, "ReadFile" );
 
     qwr::u8string_view output{ stdoutBuf.data(), strlen( stdoutBuf.data() ) };
-    output = output.substr( 0, output.find_last_not_of( " \t\n\r" ) + 1 );
+    const auto lastNonSpace = output.find_last_not_of( " \t\n\r" );
+    if ( lastNonSpace == qwr::u8string_view::npos )
+    {
+        return std::nullopt;
+    }
+    output = output.substr( 0, lastNonSpace + 1 );
+
+    const auto lastNewline = output.find_last_of( "\r\n" );
+    if ( lastNewline != qwr::u8string_view::npos )
+    {
+        output = output.substr( lastNewline + 1 );
+    }
+    const auto firstNonSpace = output.find_first_not_of( " \t" );
+    if ( firstNonSpace != qwr::u8string_view::npos )
+    {
+        output = output.substr( firstNonSpace );
+    }
+
     if ( output.empty() )
     {
         return std::nullopt;
