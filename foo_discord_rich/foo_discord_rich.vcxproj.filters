@@ -57,9 +57,6 @@
     <ClCompile Include="fb2k\callbacks\playback.cpp">
       <Filter>fb2k\callbacks</Filter>
     </ClCompile>
-    <ClCompile Include="utils\subprocess_executor.cpp">
-      <Filter>utils</Filter>
-    </ClCompile>
     <ClCompile Include="artwork\musicbrainz_fetcher.cpp">
       <Filter>artwork</Filter>
     </ClCompile>
@@ -103,9 +100,6 @@
       <Filter>utils</Filter>
     </ClInclude>
     <ClInclude Include="utils\logging.h">
-      <Filter>utils</Filter>
-    </ClInclude>
-    <ClInclude Include="utils\subprocess_executor.h">
       <Filter>utils</Filter>
     </ClInclude>
     <ClInclude Include="artwork\musicbrainz_fetcher.h">

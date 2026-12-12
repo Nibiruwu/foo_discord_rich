@@ -39,7 +39,6 @@ public:
         COMMAND_HANDLER_EX( IDC_EDIT_SMALL_PAUSED_DARK_ID, EN_CHANGE, OnDdxUiChange )
         COMMAND_HANDLER_EX( IDC_LINK_ART_UPLOADER_HELP, BN_CLICKED, OnHelpUrlClick )
         COMMAND_HANDLER_EX( IDC_CHECK_UPLOAD_ART, BN_CLICKED, OnDdxUiChange )
-        COMMAND_HANDLER_EX( IDC_EDIT_UPLOAD_COMMAND, EN_CHANGE, OnDdxUiChange )
         COMMAND_HANDLER_EX( IDC_EDIT_UPLOAD_ART_PIN_QUERY, EN_CHANGE, OnDdxUiChange )
         COMMAND_HANDLER_EX( IDC_BUTTON_LOAD_CACHE, BN_CLICKED, OnLoadCacheClick )
         COMMAND_HANDLER_EX( IDC_BUTTON_SAVE_CACHE, BN_CLICKED, OnSaveCacheClick )
@@ -86,13 +85,12 @@ private:
                             pausedImageId_Light,
                             pausedImageId_Dark,
                             enableArtUpload,
-                            artUploadCmd,
                             artUploadPinQuery )
 
 #undef SPTF_DEFINE_OPTIONS
 #undef SPTF_DEFINE_OPTION
 
-    std::array<std::unique_ptr<qwr::ui::IUiDdxOption>, 10> ddxOptions_;
+    std::array<std::unique_ptr<qwr::ui::IUiDdxOption>, 9> ddxOptions_;
 
     CHyperLink helpUrl_;
 

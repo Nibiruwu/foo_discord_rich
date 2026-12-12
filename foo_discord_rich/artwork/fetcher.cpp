@@ -20,7 +20,7 @@ namespace fs = std::filesystem;
 namespace
 {
 
-const std::chrono::seconds kRequestProcessingDelay{ 2 };
+const std::chrono::seconds kRequestProcessingDelay{ 1 };
 
 }
 
@@ -51,17 +51,15 @@ std::optional<qwr::u8string> GenerateArtPinId( const drp::ArtworkFetcher::FetchR
     return ( artPinId.empty() ? std::optional<qwr::u8string>{} : artPinId );
 }
 
-bool IsRequestExecutable( const drp::ArtworkFetcher::FetchRequest& request )
+bool IsTemporaryArtUrl( qwr::u8string_view url )
 {
-    return std::visit(
-        qwr::Visitor{
-            []( const drp::ArtworkFetcher::MusicBrainzFetchRequest& req ) {
-                return true;
-            },
-            []( const drp::ArtworkFetcher::UploadRequest& req ) {
-                return !req.uploadCommand.empty();
-            } },
-        request );
+    return url.find( "litter.catbox.moe" ) != qwr::u8string_view::npos
+           || url.find( "litterbox.catbox.moe" ) != qwr::u8string_view::npos;
+}
+
+bool IsRequestExecutable( const drp::ArtworkFetcher::FetchRequest& /*request*/ )
+{
+    return true;
 }
 
 } // namespace
@@ -106,6 +104,12 @@ std::optional<qwr::u8string> ArtworkFetcher::GetArtUrl( const FetchRequest& requ
         if ( const auto artUrlOpt = qwr::FindOrDefault( artPinIdToArtUrl_, *artPinIdOpt, std::nullopt );
              artUrlOpt )
         {
+            if ( !verifiedArtUrls_.contains( *artUrlOpt ) )
+            {
+                currentRequestOpt_ = request;
+                lock.unlock();
+                cv_.notify_all();
+            }
             return artUrlOpt;
         }
 
@@ -131,12 +135,19 @@ void ArtworkFetcher::LoadCache( bool throwOnError )
         const auto content = qwr::file::ReadFile( cachePath, CP_UTF8 );
         std::unordered_map<qwr::u8string, std::optional<qwr::u8string>> loadedCache;
         json::parse( content ).get_to( loadedCache );
-        std::erase_if( loadedCache, []( const auto& item ) {
-            return !item.second.has_value() || item.second->empty();
+        const auto removedCount = std::erase_if( loadedCache, []( const auto& item ) {
+            return !item.second.has_value() || item.second->empty() || IsTemporaryArtUrl( *item.second );
         } );
 
-        std::unique_lock lock( mutex_ );
-        artPinIdToArtUrl_ = std::move( loadedCache );
+        {
+            std::unique_lock lock( mutex_ );
+            artPinIdToArtUrl_ = std::move( loadedCache );
+            verifiedArtUrls_.clear();
+        }
+        if ( removedCount > 0 )
+        {
+            SaveCache();
+        }
     }
     catch ( const qwr::QwrException& e )
     {
@@ -176,7 +187,17 @@ void ArtworkFetcher::SaveCache()
         std::string content;
         {
             std::unique_lock lock( mutex_ );
-            content = json( artPinIdToArtUrl_ ).dump( 2 );
+            std::unordered_map<qwr::u8string, std::optional<qwr::u8string>> persistentCache;
+            persistentCache.reserve( artPinIdToArtUrl_.size() );
+            for ( const auto& [pinId, urlOpt]: artPinIdToArtUrl_ )
+            {
+                if ( urlOpt && IsTemporaryArtUrl( *urlOpt ) )
+                {
+                    continue;
+                }
+                persistentCache.emplace( pinId, urlOpt );
+            }
+            content = json( persistentCache ).dump( 2 );
         }
         qwr::file::WriteFile( cachePath, content, false );
     }
@@ -196,7 +217,7 @@ void ArtworkFetcher::SaveCache()
 
 std::filesystem::path ArtworkFetcher::GetCacheFilePath()
 {
-    static const auto cachePath = drp::path::ImageDir() / "art_urls.v2.0.1.json";
+    static const auto cachePath = drp::path::ImageDir() / "art_urls.v2.1.1.json";
     return cachePath;
 }
 
@@ -224,6 +245,7 @@ void ArtworkFetcher::ThreadMain()
     {
         try
         {
+            std::optional<qwr::u8string> cachedUrlToVerify;
             {
                 std::unique_lock lock( mutex_ );
                 cv_.wait_for( lock, kRequestProcessingDelay, [&] {
@@ -232,12 +254,17 @@ void ArtworkFetcher::ThreadMain()
 
                 if ( currentRequestOpt_ )
                 {
-                    if ( const auto artPinIdOpt = GenerateArtPinId( *currentRequestOpt_ );
-                         artPinIdOpt && artPinIdToArtUrl_.contains( *artPinIdOpt ) )
+                    if ( const auto artPinIdOpt = GenerateArtPinId( *currentRequestOpt_ ); artPinIdOpt )
                     {
-                        currentRequestOpt_.reset();
-                        lastRequest.reset();
-                        continue;
+                        if ( const auto it = artPinIdToArtUrl_.find( *artPinIdOpt ); it != artPinIdToArtUrl_.end() )
+                        {
+                            if ( !it->second.has_value() || verifiedArtUrls_.contains( *it->second ) )
+                            {
+                                currentRequestOpt_.reset();
+                                lastRequest.reset();
+                                continue;
+                            }
+                        }
                     }
                 }
 
@@ -251,6 +278,51 @@ void ArtworkFetcher::ThreadMain()
                 {
                     continue;
                 }
+
+                if ( const auto artPinIdOpt = GenerateArtPinId( *lastRequest ); artPinIdOpt )
+                {
+                    if ( const auto it = artPinIdToArtUrl_.find( *artPinIdOpt );
+                         it != artPinIdToArtUrl_.end() && it->second.has_value() && !verifiedArtUrls_.contains( *it->second ) )
+                    {
+                        cachedUrlToVerify = *it->second;
+                    }
+                }
+            }
+
+            const auto artPinIdOpt = GenerateArtPinId( *lastRequest );
+            assert( artPinIdOpt );
+
+            bool evictedDeadCache = false;
+            if ( cachedUrlToVerify )
+            {
+                bool isAlive = false;
+                try
+                {
+                    isAlive = VerifyArtUrl( *cachedUrlToVerify, qwr::GlobalAbortCallback::GetInstance() );
+                }
+                catch ( const exception_aborted& /*e*/ )
+                {
+                    return;
+                }
+
+                if ( isAlive )
+                {
+                    std::unique_lock lock( mutex_ );
+                    verifiedArtUrls_.insert( *cachedUrlToVerify );
+                    if ( lastRequest == currentRequestOpt_ )
+                    {
+                        currentRequestOpt_.reset();
+                    }
+                    lastRequest.reset();
+                    continue;
+                }
+
+                LogWarning( fmt::format( "Cached art URL is unreachable or empty (`{}`), re-fetching...", *cachedUrlToVerify ) );
+                {
+                    std::unique_lock lock( mutex_ );
+                    artPinIdToArtUrl_.erase( *artPinIdOpt );
+                }
+                evictedDeadCache = true;
             }
 
             auto artUrlOpt = std::visit( [&]( const auto& arg ) { return ProcessFetchRequest( arg ); }, *lastRequest );
@@ -265,9 +337,7 @@ void ArtworkFetcher::ThreadMain()
                 artUrlOpt.reset();
             }
 
-            const auto artPinIdOpt = GenerateArtPinId( *lastRequest );
-            assert( artPinIdOpt );
-            bool shouldSaveCache = false;
+            bool shouldSaveCache = evictedDeadCache;
             {
                 std::unique_lock lock( mutex_ );
 
@@ -277,7 +347,11 @@ void ArtworkFetcher::ThreadMain()
                     artPinIdToArtUrl_.insert_or_assign( *artPinIdOpt, artUrlOpt );
                     if ( artUrlOpt )
                     {
-                        shouldSaveCache = true;
+                        verifiedArtUrls_.insert( *artUrlOpt );
+                        if ( !IsTemporaryArtUrl( *artUrlOpt ) )
+                        {
+                            shouldSaveCache = true;
+                        }
                     }
                 }
 
@@ -285,7 +359,7 @@ void ArtworkFetcher::ThreadMain()
                 {
                     currentRequestOpt_.reset();
 
-                    if ( artUrlOpt )
+                    if ( artUrlOpt || evictedDeadCache )
                     {
                         fb2k::inMainThread( [] {
                             auto pm = DiscordAdapter::GetInstance().GetPresenceModifier();
@@ -344,7 +418,7 @@ std::optional<qwr::u8string> ArtworkFetcher::ProcessFetchRequest( const UploadRe
 {
     try
     {
-        return UploadArt( request.handle, request.uploadCommand );
+        return UploadArt( request.handle );
     }
     catch ( const qwr::QwrException& e )
     {

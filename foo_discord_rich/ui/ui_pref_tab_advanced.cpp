@@ -26,7 +26,6 @@ PreferenceTabAdvanced::PreferenceTabAdvanced( PreferenceTabManager* pParent )
     , pausedImageId_Light_( config::pausedImageId_Light )
     , pausedImageId_Dark_( config::pausedImageId_Dark )
     , enableArtUpload_( config::enableArtUpload )
-    , artUploadCmd_( config::artUploadCmd )
     , artUploadPinQuery_( config::artUploadPinQuery )
     , ddxOptions_( {
           qwr::ui::CreateUiDdxOption<qwr::ui::UiDdx_TextEdit>( discordAppToken_, IDC_EDIT_APP_TOKEN ),
@@ -37,7 +36,6 @@ PreferenceTabAdvanced::PreferenceTabAdvanced( PreferenceTabManager* pParent )
           qwr::ui::CreateUiDdxOption<qwr::ui::UiDdx_TextEdit>( pausedImageId_Light_, IDC_EDIT_SMALL_PAUSED_LIGHT_ID ),
           qwr::ui::CreateUiDdxOption<qwr::ui::UiDdx_TextEdit>( pausedImageId_Dark_, IDC_EDIT_SMALL_PAUSED_DARK_ID ),
           qwr::ui::CreateUiDdxOption<qwr::ui::UiDdx_CheckBox>( enableArtUpload_, IDC_CHECK_UPLOAD_ART ),
-          qwr::ui::CreateUiDdxOption<qwr::ui::UiDdx_TextEdit>( artUploadCmd_, IDC_EDIT_UPLOAD_COMMAND ),
           qwr::ui::CreateUiDdxOption<qwr::ui::UiDdx_TextEdit>( artUploadPinQuery_, IDC_EDIT_UPLOAD_ART_PIN_QUERY ),
       } )
 {

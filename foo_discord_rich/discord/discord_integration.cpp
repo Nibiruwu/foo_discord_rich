@@ -74,6 +74,14 @@ void DiscordAdapter::SendPresence()
 {
     if ( config::isEnabled )
     {
+        static qwr::u8string lastLoggedImageKey;
+        if ( lastLoggedImageKey != presenceData_.largeImageKey )
+        {
+            lastLoggedImageKey = presenceData_.largeImageKey;
+            FB2K_console_formatter() << fmt::format(
+                DRP_UNDERSCORE_NAME ": Presence large_image -> {}",
+                ( lastLoggedImageKey.empty() ? "<empty>" : lastLoggedImageKey ) );
+        }
         Discord_UpdatePresence( &presenceData_.presence );
         hasPresence_ = true;
     }

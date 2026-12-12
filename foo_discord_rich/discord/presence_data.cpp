@@ -261,8 +261,7 @@ void PresenceModifier::UpdateImage()
             }
             const ArtworkFetcher::UploadRequest request{
                 .artPinId = artPinId,
-                .handle = metadb,
-                .uploadCommand = config::artUploadCmd };
+                .handle = metadb };
 
             return ArtworkFetcher::Get().GetArtUrl( request );
         }

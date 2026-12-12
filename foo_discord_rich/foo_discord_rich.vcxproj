@@ -79,9 +79,9 @@
       <ConformanceMode>true</ConformanceMode>
     </ClCompile>
     <Link>
-      <AdditionalDependencies>%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>windowscodecs.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <SubSystem>Windows</SubSystem>
-      <AdditionalOptions>/SOURCELINK:$(IndependentGeneratedDir)source_link.json %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions>/SOURCELINK:"$(IndependentGeneratedDir)source_link.json" %(AdditionalOptions)</AdditionalOptions>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
@@ -160,7 +160,6 @@
     <ClCompile Include="ui\ui_pref_tab_main.cpp" />
     <ClCompile Include="ui\ui_pref_tab_manager.cpp" />
     <ClCompile Include="utils\logging.cpp" />
-    <ClCompile Include="utils\subprocess_executor.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="artwork\fetcher.h" />
@@ -180,7 +179,6 @@
     <ClInclude Include="ui\ui_pref_tab_manager.h" />
     <ClInclude Include="utils\json_std_extenders.h" />
     <ClInclude Include="utils\logging.h" />
-    <ClInclude Include="utils\subprocess_executor.h" />
   </ItemGroup>
   <ItemGroup>
     <None Include="discord\presence_data.h" />

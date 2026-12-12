@@ -4,6 +4,7 @@
 #include <optional>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <variant>
 
 namespace drp
@@ -25,7 +26,6 @@ public:
     {
         qwr::u8string artPinId;
         metadb_handle_ptr handle;
-        qwr::u8string uploadCommand;
 
         auto operator<=>( const UploadRequest& other ) const = default;
     };
@@ -63,6 +63,7 @@ private:
 
     std::optional<FetchRequest> currentRequestOpt_;
     std::unordered_map<qwr::u8string, std::optional<qwr::u8string>> artPinIdToArtUrl_;
+    std::unordered_set<qwr::u8string> verifiedArtUrls_;
 };
 
 } // namespace drp
