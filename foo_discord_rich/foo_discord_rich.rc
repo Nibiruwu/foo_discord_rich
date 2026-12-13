@@ -131,7 +131,7 @@ BEGIN
     CTEXT           "?",IDC_LINK_ART_UPLOADER_HELP,202,173,8,8
     CONTROL         "Upload and display art (disables MusicBrainz fetcher)",IDC_CHECK_UPLOAD_ART,
                     "Button",BS_AUTOCHECKBOX | WS_TABSTOP,15,187,184,10
-    LTEXT           "Built-in uploader (500x500 JPG: Freeimage / Catbox)",IDC_STATIC,15,200,184,8
+    LTEXT           "Built-in uploader (750x750 JPG: Freeimage / Catbox)",IDC_STATIC,15,200,184,8
     LTEXT           "Art pin query",IDC_STATIC,15,213,43,8
     EDITTEXT        IDC_EDIT_UPLOAD_ART_PIN_QUERY,15,223,191,14,ES_AUTOHSCROLL
     GROUPBOX        "Art cache",IDC_STATIC,218,173,101,71

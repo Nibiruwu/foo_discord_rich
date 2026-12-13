@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include <chrono>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <thread>
@@ -50,8 +52,8 @@ private:
 
     void ThreadMain();
 
-    std::optional<qwr::u8string> ProcessFetchRequest( const MusicBrainzFetchRequest& request );
-    std::optional<qwr::u8string> ProcessFetchRequest( const UploadRequest& request );
+    std::optional<qwr::u8string> ProcessFetchRequest( const MusicBrainzFetchRequest& request, abort_callback& aborter );
+    std::optional<qwr::u8string> ProcessFetchRequest( const UploadRequest& request, abort_callback& aborter );
 
 private:
     ArtworkFetcher() = default;
@@ -62,8 +64,10 @@ private:
     std::unique_ptr<std::jthread> pThread_;
 
     std::optional<FetchRequest> currentRequestOpt_;
+    std::shared_ptr<abort_callback_impl> activeRequestAborter_;
     std::unordered_map<qwr::u8string, std::optional<qwr::u8string>> artPinIdToArtUrl_;
     std::unordered_set<qwr::u8string> verifiedArtUrls_;
+    std::unordered_map<qwr::u8string, std::chrono::steady_clock::time_point> failedUploadCooldowns_;
 };
 
 } // namespace drp

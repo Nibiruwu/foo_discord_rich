@@ -28,11 +28,11 @@ namespace
 
 using namespace drp;
 
-constexpr std::chrono::seconds kConnectTimeout{ 5 };
-constexpr std::chrono::seconds kUploadTimeout{ 10 };
-constexpr std::chrono::seconds kVerifyTimeout{ 6 };
+constexpr std::chrono::seconds kConnectTimeout{ 7 };
+constexpr std::chrono::seconds kUploadTimeout{ 12 };
+constexpr std::chrono::seconds kVerifyTimeout{ 7 };
 constexpr size_t kMinImageBytes = 16;
-constexpr UINT kCompressedArtSize = 500;
+constexpr UINT kCompressedArtSize = 750;
 constexpr float kCompressedJpegQuality = 0.85f;
 
 constexpr const char* kBrowserUserAgent =
@@ -290,7 +290,7 @@ cpr::ProgressCallback MakeAbortProgressCallback( abort_callback& aborter )
 {
     return cpr::ProgressCallback{
         [&aborter]( cpr::cpr_pf_arg_t, cpr::cpr_pf_arg_t, cpr::cpr_pf_arg_t, cpr::cpr_pf_arg_t, intptr_t ) {
-            return !aborter.is_aborting();
+            return !aborter.is_aborting() && !qwr::GlobalAbortCallback::GetInstance().is_aborting();
         }
     };
 }
@@ -301,7 +301,7 @@ bool IsHttpUrl( qwr::u8string_view str )
            && str.find_first_of( " \t\r\n" ) == qwr::u8string_view::npos;
 }
 
-bool VerifyUploadedUrl( const qwr::u8string& url, abort_callback& aborter )
+UrlVerifyStatus VerifyUploadedUrl( const qwr::u8string& url, abort_callback& aborter )
 {
     const auto resp = cpr::Get(
         cpr::Url{ url },
@@ -314,27 +314,44 @@ bool VerifyUploadedUrl( const qwr::u8string& url, abort_callback& aborter )
         MakeAbortProgressCallback( aborter ) );
 
     aborter.check();
+    qwr::GlobalAbortCallback::GetInstance().check();
 
     if ( resp.error.code != cpr::ErrorCode::OK )
     {
-        LogDebug( "URL verification error for `{}`: {}", url, resp.error.message );
-        return false;
+        LogDebug( "URL verification transient error for `{}`: {}", url, resp.error.message );
+        return UrlVerifyStatus::TransientError;
+    }
+
+    if ( resp.status_code == 404 || resp.status_code == 410 || resp.status_code == 403 )
+    {
+        LogDebug( "URL verification confirmed dead for `{}`: status={}", url, resp.status_code );
+        return UrlVerifyStatus::Dead;
     }
 
     const auto clIt = resp.header.find( "Content-Length" );
     const bool isZeroLength = ( clIt != resp.header.end() && TrimWhitespace( clIt->second ) == "0" );
-    if ( ( resp.status_code == 200 || resp.status_code == 206 ) && resp.text.size() >= 8 && !isZeroLength )
+    if ( resp.status_code == 200 || resp.status_code == 206 )
     {
-        return true;
+        if ( resp.text.size() >= 8 && !isZeroLength )
+        {
+            return UrlVerifyStatus::Valid;
+        }
+
+        LogDebug(
+            "URL verification confirmed empty/corrupt for `{}`: status={}, content-length={}, bytes={}",
+            url,
+            resp.status_code,
+            ( clIt != resp.header.end() ? clIt->second : "<none>" ),
+            resp.text.size() );
+        return UrlVerifyStatus::Dead;
     }
 
     LogDebug(
-        "URL verification failed for `{}`: status={}, content-length={}, bytes={}",
+        "URL verification transient HTTP status for `{}`: status={}, bytes={}",
         url,
         resp.status_code,
-        ( clIt != resp.header.end() ? clIt->second : "<none>" ),
         resp.text.size() );
-    return false;
+    return UrlVerifyStatus::TransientError;
 }
 
 void LogUploadResponse( const char* providerName, const cpr::Response& resp )
@@ -380,7 +397,7 @@ UploadAttemptResult ValidateUploadResponse( const char* providerName, const cpr:
         return { std::nullopt, fmt::format( "{}: unexpected response `{}`", providerName, resultUrl.substr( 0, 80 ) ) };
     }
 
-    if ( !VerifyUploadedUrl( resultUrl, aborter ) )
+    if ( VerifyUploadedUrl( resultUrl, aborter ) != UrlVerifyStatus::Valid )
     {
         return { std::nullopt, fmt::format( "{}: uploaded URL failed verification (`{}`)", providerName, resultUrl ) };
     }
@@ -542,7 +559,7 @@ struct ScopedComInit
     }
 };
 
-std::optional<std::vector<uint8_t>> CompressArtToJpeg500x500( const uint8_t* rawBytes, size_t dataSize )
+std::optional<std::vector<uint8_t>> CompressArtToJpeg750x750( const uint8_t* rawBytes, size_t dataSize )
 {
     if ( !rawBytes || dataSize < kMinImageBytes || dataSize > static_cast<size_t>( ( std::numeric_limits<DWORD>::max )() ) )
     {
@@ -587,7 +604,7 @@ std::optional<std::vector<uint8_t>> CompressArtToJpeg500x500( const uint8_t* raw
         return std::nullopt;
     }
 
-    // Center-crop non-square covers to 1:1 before scaling so 500x500 output is never stretched
+    // Center-crop non-square covers to 1:1 before scaling so 750x750 output is never stretched
     CComPtr<IWICBitmapSource> source{ frame.p };
     if ( srcWidth != srcHeight )
     {
@@ -791,7 +808,7 @@ UploadAttemptResult UploadToFreeimage( const char* dataPtr, size_t dataSize, con
         return { std::nullopt, "Freeimage.host: missing image URL in response" };
     }
 
-    if ( !VerifyUploadedUrl( resultUrl, aborter ) )
+    if ( VerifyUploadedUrl( resultUrl, aborter ) != UrlVerifyStatus::Valid )
     {
         return { std::nullopt, fmt::format( "Freeimage.host: uploaded URL failed verification (`{}`)", resultUrl ) };
     }
@@ -845,9 +862,15 @@ UploadAttemptResult UploadToLitterbox( const char* dataPtr, size_t dataSize, con
 namespace drp
 {
 
-std::optional<qwr::u8string> UploadArt( const metadb_handle_ptr& handle )
+std::optional<qwr::u8string> UploadArt( const metadb_handle_ptr& handle, abort_callback& aborter )
 {
-    auto& aborter = qwr::GlobalAbortCallback::GetInstance();
+    auto& globalAborter = qwr::GlobalAbortCallback::GetInstance();
+    const auto checkAborted = [&]() {
+        aborter.check();
+        globalAborter.check();
+    };
+
+    checkAborted();
 
     const auto artDataOpt = GetArtData( handle, aborter );
     if ( !artDataOpt )
@@ -856,7 +879,7 @@ std::optional<qwr::u8string> UploadArt( const metadb_handle_ptr& handle )
     }
     const auto& artData = *artDataOpt;
 
-    aborter.check();
+    checkAborted();
 
     if ( !artData.pArtData.is_valid() || !artData.pArtData->get_ptr() || artData.pArtData->get_size() < kMinImageBytes )
     {
@@ -868,7 +891,7 @@ std::optional<qwr::u8string> UploadArt( const metadb_handle_ptr& handle )
     const auto* origBytes = static_cast<const uint8_t*>( artData.pArtData->get_ptr() );
     const size_t origSize = artData.pArtData->get_size();
 
-    const auto compressedOpt = CompressArtToJpeg500x500( origBytes, origSize );
+    const auto compressedOpt = CompressArtToJpeg750x750( origBytes, origSize );
     const uint8_t* uploadBytes = compressedOpt ? compressedOpt->data() : origBytes;
     const size_t uploadSize = compressedOpt ? compressedOpt->size() : origSize;
     const auto* charPtr = reinterpret_cast<const char*>( uploadBytes );
@@ -882,7 +905,7 @@ std::optional<qwr::u8string> UploadArt( const metadb_handle_ptr& handle )
             elapsedMs,
             origSize,
             uploadSize,
-            ( compressedOpt ? ", 500x500 JPEG" : ", original" ),
+            ( compressedOpt ? ", 750x750 JPEG" : ", original" ),
             url );
     };
 
@@ -891,17 +914,23 @@ std::optional<qwr::u8string> UploadArt( const metadb_handle_ptr& handle )
     const auto fileHash = ComputeSha256Hex( uploadBytes, uploadSize );
     if ( const auto cachedUrlOpt = LookupHashCache( fileHash ); cachedUrlOpt && IsHttpUrl( *cachedUrlOpt ) )
     {
-        if ( VerifyUploadedUrl( *cachedUrlOpt, aborter ) )
+        const auto verifyStatus = VerifyUploadedUrl( *cachedUrlOpt, aborter );
+        if ( verifyStatus == UrlVerifyStatus::Valid )
         {
             logUploadSuccess( "hash cache", *cachedUrlOpt );
             return *cachedUrlOpt;
         }
+        if ( verifyStatus == UrlVerifyStatus::TransientError )
+        {
+            logUploadSuccess( "hash cache (unverified)", *cachedUrlOpt );
+            return *cachedUrlOpt;
+        }
 
-        LogDebug( "Purging invalid/0-byte cached URL ({}): `{}`", fileHash.substr( 0, 12 ), *cachedUrlOpt );
+        LogDebug( "Purging dead/0-byte cached URL ({}): `{}`", fileHash.substr( 0, 12 ), *cachedUrlOpt );
         RemoveFromHashCache( fileHash );
     }
 
-    aborter.check();
+    checkAborted();
 
     const auto format = compressedOpt
                             ? ImageFormat{ "cover.jpg", "image/jpeg" }
@@ -977,11 +1006,11 @@ std::optional<qwr::u8string> UploadArt( const metadb_handle_ptr& handle )
     throw qwr::QwrException( "Failed to upload album art ({})", failureDetails );
 }
 
-bool VerifyArtUrl( const qwr::u8string& url, abort_callback& aborter )
+UrlVerifyStatus VerifyArtUrl( const qwr::u8string& url, abort_callback& aborter )
 {
     if ( !IsHttpUrl( url ) )
     {
-        return false;
+        return UrlVerifyStatus::Dead;
     }
     return VerifyUploadedUrl( url, aborter );
 }

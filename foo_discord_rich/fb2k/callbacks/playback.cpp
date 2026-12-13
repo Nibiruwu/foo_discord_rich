@@ -101,15 +101,7 @@ void PlaybackCallback::on_playback_edited( metadb_handle_ptr track )
 }
 
 void PlaybackCallback::on_playback_dynamic_info( const file_info& info )
-{
-    if ( hasScheduledDynamicUpdate_ )
-    {
-        return;
-    }
-
-    auto pm = DiscordAdapter::GetInstance().GetPresenceModifier();
-    pm.UpdateTrack();
-    pm.Rollback();
+{ // ignore per-second VBR/FLAC bitrate ticks so they don't spam artwork requests
 }
 
 void PlaybackCallback::on_playback_dynamic_info_track( const file_info& info )

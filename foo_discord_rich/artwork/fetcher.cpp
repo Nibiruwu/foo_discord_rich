@@ -21,6 +21,7 @@ namespace
 {
 
 const std::chrono::seconds kRequestProcessingDelay{ 1 };
+const std::chrono::seconds kFailedUploadRetryCooldown{ 30 };
 
 }
 
@@ -106,16 +107,37 @@ std::optional<qwr::u8string> ArtworkFetcher::GetArtUrl( const FetchRequest& requ
         {
             if ( !verifiedArtUrls_.contains( *artUrlOpt ) )
             {
-                currentRequestOpt_ = request;
-                lock.unlock();
-                cv_.notify_all();
+                if ( currentRequestOpt_ != request )
+                {
+                    if ( activeRequestAborter_ )
+                    {
+                        activeRequestAborter_->abort();
+                    }
+                    currentRequestOpt_ = request;
+                    lock.unlock();
+                    cv_.notify_all();
+                }
             }
             return artUrlOpt;
         }
 
-        currentRequestOpt_ = request;
+        if ( const auto cooldownIt = failedUploadCooldowns_.find( *artPinIdOpt );
+             cooldownIt != failedUploadCooldowns_.end() && std::chrono::steady_clock::now() < cooldownIt->second )
+        {
+            return std::nullopt;
+        }
+
+        if ( currentRequestOpt_ != request )
+        {
+            if ( activeRequestAborter_ )
+            {
+                activeRequestAborter_->abort();
+            }
+            currentRequestOpt_ = request;
+            lock.unlock();
+            cv_.notify_all();
+        }
     }
-    cv_.notify_all();
 
     return std::nullopt;
 }
@@ -143,6 +165,7 @@ void ArtworkFetcher::LoadCache( bool throwOnError )
             std::unique_lock lock( mutex_ );
             artPinIdToArtUrl_ = std::move( loadedCache );
             verifiedArtUrls_.clear();
+            failedUploadCooldowns_.clear();
         }
         if ( removedCount > 0 )
         {
@@ -217,7 +240,7 @@ void ArtworkFetcher::SaveCache()
 
 std::filesystem::path ArtworkFetcher::GetCacheFilePath()
 {
-    static const auto cachePath = drp::path::ImageDir() / "art_urls.v2.1.1.json";
+    static const auto cachePath = drp::path::ImageDir() / "art_urls.v2.1.2.json";
     return cachePath;
 }
 
@@ -231,7 +254,15 @@ void ArtworkFetcher::StopThread()
 {
     if ( pThread_ )
     {
+        {
+            std::unique_lock lock( mutex_ );
+            if ( activeRequestAborter_ )
+            {
+                activeRequestAborter_->abort();
+            }
+        }
         pThread_->request_stop();
+        cv_.notify_all();
         pThread_.reset();
     }
 }
@@ -246,11 +277,17 @@ void ArtworkFetcher::ThreadMain()
         try
         {
             std::optional<qwr::u8string> cachedUrlToVerify;
+            std::shared_ptr<abort_callback_impl> reqAborter;
             {
                 std::unique_lock lock( mutex_ );
                 cv_.wait_for( lock, kRequestProcessingDelay, [&] {
                     return token.stop_requested() || lastRequest != currentRequestOpt_;
                 } );
+
+                if ( token.stop_requested() )
+                {
+                    return;
+                }
 
                 if ( currentRequestOpt_ )
                 {
@@ -287,7 +324,18 @@ void ArtworkFetcher::ThreadMain()
                         cachedUrlToVerify = *it->second;
                     }
                 }
+
+                reqAborter = std::make_shared<abort_callback_impl>();
+                activeRequestAborter_ = reqAborter;
             }
+
+            const auto clearActiveAborter = [&]() {
+                std::unique_lock lock( mutex_ );
+                if ( activeRequestAborter_ == reqAborter )
+                {
+                    activeRequestAborter_.reset();
+                }
+            };
 
             const auto artPinIdOpt = GenerateArtPinId( *lastRequest );
             assert( artPinIdOpt );
@@ -295,19 +343,29 @@ void ArtworkFetcher::ThreadMain()
             bool evictedDeadCache = false;
             if ( cachedUrlToVerify )
             {
-                bool isAlive = false;
+                UrlVerifyStatus verifyStatus = UrlVerifyStatus::TransientError;
                 try
                 {
-                    isAlive = VerifyArtUrl( *cachedUrlToVerify, qwr::GlobalAbortCallback::GetInstance() );
+                    verifyStatus = VerifyArtUrl( *cachedUrlToVerify, *reqAborter );
                 }
                 catch ( const exception_aborted& /*e*/ )
                 {
-                    return;
+                    clearActiveAborter();
+                    if ( qwr::GlobalAbortCallback::GetInstance().is_aborting() || token.stop_requested() )
+                    {
+                        return;
+                    }
+                    lastRequest.reset();
+                    continue;
                 }
 
-                if ( isAlive )
+                if ( verifyStatus == UrlVerifyStatus::Valid )
                 {
                     std::unique_lock lock( mutex_ );
+                    if ( activeRequestAborter_ == reqAborter )
+                    {
+                        activeRequestAborter_.reset();
+                    }
                     verifiedArtUrls_.insert( *cachedUrlToVerify );
                     if ( lastRequest == currentRequestOpt_ )
                     {
@@ -317,7 +375,22 @@ void ArtworkFetcher::ThreadMain()
                     continue;
                 }
 
-                LogWarning( fmt::format( "Cached art URL is unreachable or empty (`{}`), re-fetching...", *cachedUrlToVerify ) );
+                if ( verifyStatus == UrlVerifyStatus::TransientError )
+                { // Keep cached URL intact during transient network/DNS blips
+                    std::unique_lock lock( mutex_ );
+                    if ( activeRequestAborter_ == reqAborter )
+                    {
+                        activeRequestAborter_.reset();
+                    }
+                    if ( lastRequest == currentRequestOpt_ )
+                    {
+                        currentRequestOpt_.reset();
+                    }
+                    lastRequest.reset();
+                    continue;
+                }
+
+                LogWarning( fmt::format( "Cached art URL is dead or empty (`{}`), re-fetching...", *cachedUrlToVerify ) );
                 {
                     std::unique_lock lock( mutex_ );
                     artPinIdToArtUrl_.erase( *artPinIdOpt );
@@ -325,10 +398,17 @@ void ArtworkFetcher::ThreadMain()
                 evictedDeadCache = true;
             }
 
-            auto artUrlOpt = std::visit( [&]( const auto& arg ) { return ProcessFetchRequest( arg ); }, *lastRequest );
+            auto artUrlOpt = std::visit( [&]( const auto& arg ) { return ProcessFetchRequest( arg, *reqAborter ); }, *lastRequest );
+            clearActiveAborter();
+
             if ( !artUrlOpt && ( qwr::GlobalAbortCallback::GetInstance().is_aborting() || token.stop_requested() ) )
             { // do not save nullopt if interrupted, because it might actually had the image
                 return;
+            }
+            if ( !artUrlOpt && reqAborter->is_aborting() )
+            { // cancelled because user switched to another track
+                lastRequest.reset();
+                continue;
             }
 
             if ( artUrlOpt && qwr::unicode::ToWide( *artUrlOpt ).length() > 254 )
@@ -348,11 +428,18 @@ void ArtworkFetcher::ThreadMain()
                     if ( artUrlOpt )
                     {
                         verifiedArtUrls_.insert( *artUrlOpt );
+                        failedUploadCooldowns_.erase( *artPinIdOpt );
                         if ( !IsTemporaryArtUrl( *artUrlOpt ) )
                         {
                             shouldSaveCache = true;
                         }
                     }
+                }
+                else
+                {
+                    failedUploadCooldowns_.insert_or_assign(
+                        *artPinIdOpt,
+                        std::chrono::steady_clock::now() + kFailedUploadRetryCooldown );
                 }
 
                 if ( lastRequest == currentRequestOpt_ )
@@ -392,7 +479,7 @@ void ArtworkFetcher::ThreadMain()
     }
 }
 
-std::optional<qwr::u8string> ArtworkFetcher::ProcessFetchRequest( const MusicBrainzFetchRequest& request )
+std::optional<qwr::u8string> ArtworkFetcher::ProcessFetchRequest( const MusicBrainzFetchRequest& request, abort_callback& /*aborter*/ )
 {
     try
     {
@@ -414,11 +501,11 @@ std::optional<qwr::u8string> ArtworkFetcher::ProcessFetchRequest( const MusicBra
     }
 }
 
-std::optional<qwr::u8string> ArtworkFetcher::ProcessFetchRequest( const UploadRequest& request )
+std::optional<qwr::u8string> ArtworkFetcher::ProcessFetchRequest( const UploadRequest& request, abort_callback& aborter )
 {
     try
     {
-        return UploadArt( request.handle );
+        return UploadArt( request.handle, aborter );
     }
     catch ( const qwr::QwrException& e )
     {
